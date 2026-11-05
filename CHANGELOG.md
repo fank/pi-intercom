@@ -4,6 +4,15 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Added
+- Explicit tool/CLI `list-remote` discovery exposes real broker aliases, cwd and status. Trusted per-machine destinations and command overrides support differing Mac/Linux installation paths.
+- Cross-host `reply` sends a new asynchronous message to the original broker identity internally, rather than a transient CLI mailbox.
+
+### Fixed
+- Remote routing no longer mistakes Herdr pane names or session-file UUIDs for broker identities. Duplicate aliases, stale return identities, unknown/disabled destinations and ambiguous machine labels fail closed with actionable candidates.
+- SSH diagnostics and unknown delivery outcomes remain visible. Plain SSH CLI sends warn that their reply mailbox is destination-local.
+- Tool descriptions, skill and README now agree on local versus remote discovery and the discover → alias → respond procedure.
+
 ## [0.19.0] - 2026-11-23
 
 ### Highlights
@@ -14,7 +23,7 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 - Replies that arrive late are delivered instead of lost, and messages a busy session can't take are reported as not delivered.
 
 ### Added
-- Sending to `name@machine` no longer requires Herdr. pi-intercom connects to that machine over SSH (`~/.ssh/config` aliases work), finds the session there, and delivers the message. This also reaches Pi sessions running outside Herdr on a machine you saved in Herdr. SSH must connect without a password or host-key prompt. Thanks to [@mblarsen](https://github.com/mblarsen) for issue #194.
+- Sending to `name@machine` no longer requires Herdr. (Fork: destinations without Herdr must be configured in `crossMachine.machines`; unknown labels are not guessed as SSH hosts.) pi-intercom connects to that machine over SSH, finds the session there, and delivers the message. This also reaches Pi sessions running outside Herdr on a machine you saved in Herdr. SSH must connect without a password or host-key prompt. Thanks to [@mblarsen](https://github.com/mblarsen) for issue #194.
 - pi-intercom works in the Herdr desktop app. Opening a project pane and handing over to a project folder start Pi in a new terminal beside yours and focus it, and `list` shows the space, tab and pane of each session. The Herdr terminal app works as before, and finding sessions on other machines still uses its saved machines. This fixes project panes in the desktop app, which failed with `Unknown option: --version`. Pi now starts with your PATH, so a Pi installed with mise or nvm is found. Thanks to [@llehouerou](https://github.com/llehouerou) for #204 and [@myohei](https://github.com/myohei) for issue #217.
 - In the Herdr desktop app, `herdr.projectPlacement: "space"` in `config.json` opens a project in its own space instead of a pane beside you: a new tab in a space already in that folder, or a new space named after it. The default stays `"pane"`. Thanks to [@llehouerou](https://github.com/llehouerou) for #205.
 - Messages can be marked as information only. With `noWake: true` on `send` (or `pi-intercom send --no-wake`), an idle session gets the message without starting a turn and reads it the next time it runs, so a "no reply needed" update no longer costs the receiver a model request. Asks and replies always wake the receiver. Thanks to [@erikdarlingdata](https://github.com/erikdarlingdata) for issue #195.
