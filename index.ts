@@ -53,6 +53,7 @@ const SUBAGENT_RESULT_INTERCOM_DELIVERY_EVENT = "subagent:result-intercom-delive
 const INBOUND_MESSAGE_DEDUPE_MAX = 1000;
 const INBOUND_MESSAGE_DEDUPE_RETENTION_MS = 60 * 60 * 1000;
 const DEFAULT_UNNAMED_SESSION_ALIAS_PREFIX = "subagent-chat";
+const SSH_ASSERTED_NOTE = " over SSH (origin identity is SSH-asserted)";
 const SUBAGENT_ORCHESTRATOR_TARGET_ENV = "PI_SUBAGENT_ORCHESTRATOR_TARGET";
 const SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV = "PI_SUBAGENT_ORCHESTRATOR_SESSION_ID";
 const INTERCOM_SESSION_ID_ENV = "PI_INTERCOM_SESSION_ID";
@@ -2080,7 +2081,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
             crossMachine: true,
           });
           return {
-            content: [{ type: "text", text: `Message sent to ${remoteTarget} over SSH (origin identity is SSH-asserted)` }],
+            content: [{ type: "text", text: `Message sent to ${remoteTarget}${SSH_ASSERTED_NOTE}` }],
             details: { delivered: true, crossMachine: true, machine: remote.machine.label, target: remote.agent.name, trust: "ssh-asserted" },
           };
         } catch (remoteError) {
@@ -3353,7 +3354,8 @@ Usage:
         text += theme.fg("dim", ` (${total} connected)`);
         return new Text(text, 0, 0);
       }
-      text += theme.fg(failed ? "error" : "text", firstTextContent(result));
+      // The note tells the model that the recipient sees an unverified sender; name@machine is enough for a person.
+      text += theme.fg(failed ? "error" : "text", context.expanded ? firstTextContent(result) : firstTextContent(result).replace(SSH_ASSERTED_NOTE, ""));
       if (details?.messageId && !context.expanded) {
         text += theme.fg("dim", ` (${details.messageId.slice(0, 8)})`);
       }

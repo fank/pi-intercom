@@ -11,6 +11,7 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ### Changed
 - A send to another machine finds its target only in that machine's intercom roster. It no longer checks `herdr agent list` first, where the same name can belong to a different session.
+- `pi-intercom send` run over plain SSH warns that replies stay on that machine, and `pi-intercom list` leaves out its own entry. The collapsed row of a send to another machine is just `Message sent to name@machine`; the model still reads that the origin is SSH-asserted.
 
 ## [0.21.0] - 2026-12-31
 

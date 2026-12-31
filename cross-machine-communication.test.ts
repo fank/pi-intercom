@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { ReplyTracker } from "./reply-tracker.ts";
 import { crossMachineReplyTarget } from "./cross-machine-envelope.ts";
 import { discoverRemoteAgent } from "./cross-machine-discovery.ts";
+import { runCli, type CliClient } from "./cli.ts";
 import type { Message, SessionInfo } from "./types.ts";
 
 const origin={name:"arm-worker",sessionId:"stable-source",machine:"macbook"};
@@ -40,4 +41,24 @@ test("recent origin contexts expire and cannot turn into transient mailboxes",()
 test("an origin-pinned stale ID never falls back to somebody else's matching alias",async()=>{
   const run=async(command: string,args: string[])=>({code:0,stderr:"",stdout:JSON.stringify(command==="herdr" ? args[0]==="machine" ? [{label:"macbook",target:"trusted",enabled:true}] : {agents:[]} : {ok:true,sessions:[{id:"replacement",name:"stable-source",model:"m"}]})});
   await assert.rejects(discoverRemoteAgent("stable-source@macbook",{run,herdrBin:"herdr",remoteCommand:"pi-intercom",exactSessionId:true}),/No live Pi session/);
+});
+
+function client(): CliClient {
+  return {sessionId:"cli-self",async connect(){},async listSessions(){return [{...from,id:"cli-self"},{...from,id:"peer",name:"worker",model:"m"}];},async send(){return {id:"sent",delivered:true};},on(){},async disconnect(){}};
+}
+
+test("CLI list excludes its own transient session",async()=>{
+  let output="";
+  assert.equal(await runCli(["list","--json"],{client:client(),out:{write:s=>{output+=s;}}}),0);
+  assert.deepEqual(JSON.parse(output).sessions.map((row:any)=>row.id),["peer"]);
+});
+
+test("a plain SSH CLI send explicitly warns that it is not a two-way cross-host bridge",async()=>{
+  const old=process.env.SSH_CONNECTION;
+  process.env.SSH_CONNECTION="test fixture";
+  try {
+    let output="";
+    assert.equal(await runCli(["send","--to","worker","--text","hello","--json"],{client:client(),out:{write:s=>{output+=s;}}}),0);
+    assert.match(JSON.parse(output).warning,/do not reach the host you connected from/);
+  } finally {if(old===undefined)delete process.env.SSH_CONNECTION;else process.env.SSH_CONNECTION=old;}
 });

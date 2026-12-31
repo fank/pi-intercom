@@ -238,7 +238,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
 
   try {
     if (opts.command === "list") {
-      const sessions = await deps.client.listSessions();
+      const sessions = (await deps.client.listSessions()).filter((session) => session.id !== deps.client.sessionId);
       if (opts.json) {
         out.write(`${JSON.stringify({ ok: true, sessions: sessions.map(sessionRow) }, null, 2)}\n`);
       } else {
@@ -284,10 +284,13 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
       if (!result.delivered) {
         return reportFailure(`delivery failed: ${result.reason ?? "unknown reason"}`);
       }
+      const warning = process.env.SSH_CONNECTION || process.env.SSH_TTY
+        ? "This sender disconnects now, so replies to it wait on this machine and do not reach the host you connected from. For a two-way exchange, send from a Pi session to name@machine."
+        : undefined;
       if (opts.json) {
-        out.write(`${JSON.stringify({ ok: true, delivered: true, id: result.id }, null, 2)}\n`);
+        out.write(`${JSON.stringify({ ok: true, delivered: true, id: result.id, ...(warning ? { warning } : {}) }, null, 2)}\n`);
       } else {
-        out.write(`delivered to ${opts.to} (${result.id})\n`);
+        out.write(`delivered to ${opts.to} (${result.id})\n${warning ? `${warning}\n` : ""}`);
       }
       return 0;
     }

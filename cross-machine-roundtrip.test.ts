@@ -85,6 +85,11 @@ child.on('exit',code=>process.exit(code ?? 1));
     assert.doesNotMatch(roster.content[0].text,/pi-intercom-cli/);
     const sent=await a!.call({action:"send",to:"subagent-chat-arm-worker@macbook",message:"Please collect ARM details asynchronously."});
     assert.equal(sent.details?.delivered,true,JSON.stringify(sent));
+    // The model reads that the origin is only SSH-asserted; the collapsed row leaves it out.
+    assert.match(sent.content[0].text,/^Message sent to subagent-chat-arm-worker@macbook over SSH \(origin identity is SSH-asserted\)$/);
+    const row=(expanded: boolean)=>a!.tools.find(tool=>tool.name==="intercom").renderResult(sent,{isPartial:false},{fg:(_: string,text: string)=>text,bold:(text: string)=>text},{state:{},expanded,invalidate(){}}).render(200).join("").trim();
+    assert.equal(row(false),"✓ Message sent to subagent-chat-arm-worker@macbook");
+    assert.match(row(true),/SSH-asserted/);
     await until(()=>b!.incoming.length===1);
     assert.match(b!.incoming[0].content,/unverified cross-machine/);
     assert.match(b!.incoming[0].content,/action: "reply"/);
