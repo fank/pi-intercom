@@ -39,7 +39,7 @@ import { currentHost, hostNames } from "./hosts/index.ts";
 import { registrationHostFields } from "./broker/host-fields.ts";
 import { locationText } from "./ui/host-display.ts";
 import { senderTabLabel, sessionIdPrefixes, sessionTabLabel } from "./session-label.ts";
-import { relaySenderName } from "./cross-machine-envelope.ts";
+import { crossMachineReplyTarget, relaySenderName } from "./cross-machine-envelope.ts";
 import { listRemote, runCommand, sendCrossMachine, type RemoteListing } from "./cross-machine-transport.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
@@ -99,6 +99,7 @@ interface DeliveryRequest {
   /** Handovers are always new messages and are not sent once the signal aborts. */
   handover?: boolean;
   noWake?: boolean;
+  exactRemoteSessionId?: boolean;
 }
 
 interface IntercomToolResult {
@@ -1433,7 +1434,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       ? `${relaySenderName(injectedMessage.crossMachine.origin)} · unverified cross-machine`
       : senderTabLabel(entry.from, entry.message) || entry.from.name || entry.from.id.slice(0, 8);
     const replyInstruction = replyCommand
-      ? `\n\nTo reply, use the intercom tool${config.toolExposure === "direct" ? "" : " from a codemode script"}: ${replyCommand}`
+      ? `\n\nTo reply, use the intercom tool${config.toolExposure === "direct" ? "" : " from a codemode script"}: ${replyCommand}${injectedMessage.crossMachine ? `. To reply in a later turn, add to: ${JSON.stringify(relaySenderName(injectedMessage.crossMachine.origin))}.` : ""}`
       : "";
     const deliveryMetadata = formatInboundDeliveryMetadata(injectedMessage);
     const trigger = delivery === "trigger" && shouldTriggerInboundMessage(entry, forceTrigger);
@@ -1584,11 +1585,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       ? formatAttachments(receivedMessage.content.attachments)
       : "";
     const bodyText = `${receivedMessage.content.text}${attachmentText}`;
-    const replyCommand = config.replyHint && receivedMessage.crossMachine
-      ? intercomCallHint(config.toolExposure, `intercom({ action: "send", to: ${JSON.stringify(relaySenderName(receivedMessage.crossMachine.origin))}, message: "..." })`)
-      : config.replyHint && receivedMessage.expectsReply
-        ? intercomCallHint(config.toolExposure, `intercom({ action: "reply", message: "..." })`)
-        : undefined;
+    const replyCommand = config.replyHint && (receivedMessage.crossMachine || receivedMessage.expectsReply)
+      ? intercomCallHint(config.toolExposure, `intercom({ action: "reply", message: "..." })`)
+      : undefined;
     replyTracker.recordIncomingMessage(from, receivedMessage, receiverReceivedAt);
     emitMessageReceipt(receivedMessage.id, "acknowledged", "accepted by receiver");
     const entry = { from, message: receivedMessage, replyCommand, bodyText };
@@ -2038,6 +2037,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
             machine: config.crossMachine.machineName,
           }, {
             remoteCommand: config.crossMachine.remoteCommand,
+            exactSessionId: request.exactRemoteSessionId,
           });
           const remoteTarget = relaySenderName({ name: remote.agent.name, machine: remote.machine.label });
           pi.appendEntry("intercom_sent", {
@@ -2801,7 +2801,7 @@ Usage:
   intercom({ action: "handover", to: "name-or-id", message: "next task" }) → Summarize this session and hand it over; the receiver acts on it
   intercom({ action: "handover", cwd: "/path", openProjectPaneIfMissing: true }) → Hand over to the session in that project, opening a ${hostNames()} pane when needed
   intercom({ action: "cancel", messageId: "..." })                 → Request cancellation of a sent message
-  intercom({ action: "reply", message: "..." })                      → Reply to the active/single pending ask
+  intercom({ action: "reply", message: "..." })                      → Reply to the active/single pending ask, or to the message from another machine that started this turn
   intercom({ action: "pending" })                                      → List unresolved inbound asks
   intercom({ action: "status" })                  → Show connection status`,
     promptSnippet:
@@ -3172,6 +3172,18 @@ Usage:
 
           try {
             const target = replyTracker.resolveReplyTarget({ to, replyTo });
+            if (target.message.crossMachine) {
+              if (replyTo || attachments?.length || supersedes || retryOf || cwd || openProjectPaneIfMissing || noWake) {
+                throw new Error("A reply to another machine is a new text message; replyTo, attachments, supersedes, retryOf, cwd and noWake are not supported.");
+              }
+              const result = await deliverMessage(connectedClient, ctx, _signal, {
+                to: crossMachineReplyTarget(target.message.crossMachine.origin),
+                exactRemoteSessionId: true,
+                message,
+              });
+              if (!result.details?.error) dismissIncomingAsk(target.message.id);
+              return result;
+            }
             if (target.from.id === connectedClient.sessionId) {
               return {
                 content: [{ type: "text", text: "Cannot message the current session" }],

@@ -90,6 +90,14 @@ export function relaySenderName(origin: Pick<CrossMachineOrigin, "name" | "machi
   return `${origin.name}@${origin.machine}`;
 }
 
+/** A reply goes to the exact session that sent the message, never to the relay CLI or a session that took its name. */
+export function crossMachineReplyTarget(origin: CrossMachineOrigin): string {
+  if (origin.sessionId === "unknown" || [origin.sessionId, origin.machine].some(value => !value || /[@\s\x00-\x1f\x7f]/.test(value))) {
+    throw new Error("This cross-machine message has no usable live-source return identity. Run list-remote for the source machine and send to a listed address.");
+  }
+  return `${origin.sessionId}@${origin.machine}`;
+}
+
 /** Warns the model, and receivers too old to render the origin. */
 export const RELAY_TEXT_PREFIX = "[Unverified cross-machine origin]\n";
 

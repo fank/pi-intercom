@@ -43,6 +43,8 @@ export interface DiscoveryDeps {
     timedOut?: boolean;
   }>;
   herdrBin: string;
+  /** Match the target only as a session ID, even one that is not a UUID. Replies must not reach a session by name. */
+  exactSessionId?: boolean;
   discoveryTimeoutMs?: number;
 }
 
@@ -157,8 +159,8 @@ async function listSshAgents(host: string, deps: DiscoveryDeps & { remoteCommand
   );
 }
 
-function findAgent(agents: RemoteAgent[], explicit: ReturnType<typeof parseCrossMachineTarget>, where: string): RemoteAgent | undefined {
-  const bySessionId = FULL_SESSION_UUID.test(explicit.agentTarget);
+function findAgent(agents: RemoteAgent[], explicit: ReturnType<typeof parseCrossMachineTarget>, where: string, exactSessionId = false): RemoteAgent | undefined {
+  const bySessionId = exactSessionId || FULL_SESSION_UUID.test(explicit.agentTarget);
   const matches = agents.filter((agent) => bySessionId
     ? agent.sessionId === explicit.agentTarget
     : agent.name.toLowerCase() === explicit.agentTarget.toLowerCase());
@@ -213,13 +215,13 @@ export async function discoverRemoteAgent(
   const { machine, saved } = await resolveRemoteMachine(explicit.machineLabel, deps);
   if (saved) {
     const where = `saved Herdr machine "${machine.label}"`;
-    const herdrAgent = findAgent(await listMachineAgents(machine, deps), explicit, where);
+    const herdrAgent = findAgent(await listMachineAgents(machine, deps), explicit, where, deps.exactSessionId);
     if (herdrAgent) return { machine, agent: herdrAgent };
     // A Pi session outside a Herdr pane is only in the machine's intercom roster.
     const sshAgents = await listSshAgents(machine.target, deps).catch((error: Error) => {
       throw new Error(`No live Pi agent on ${where} exactly matches "${explicit.agentTarget}" in \`herdr agent list\`. ${error.message}`);
     });
-    const agent = findAgent(sshAgents, explicit, where);
+    const agent = findAgent(sshAgents, explicit, where, deps.exactSessionId);
     if (!agent) {
       throw new Error(`No live Pi agent on ${where} exactly matches "${explicit.agentTarget}" in \`herdr agent list\` or \`${deps.remoteCommand} list\`.`);
     }
@@ -227,7 +229,7 @@ export async function discoverRemoteAgent(
   }
 
   const host = machine.target;
-  const agent = findAgent(await listSshAgents(host, deps), explicit, `"${host}"`);
+  const agent = findAgent(await listSshAgents(host, deps), explicit, `"${host}"`, deps.exactSessionId);
   if (!agent) {
     throw new Error(`No live Pi agent on "${host}" exactly matches "${explicit.agentTarget}". Run \`${deps.remoteCommand} list\` there to see session names.`);
   }

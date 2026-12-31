@@ -17,6 +17,7 @@ export interface CrossMachineDeps {
   run?: CommandRunner;
   herdrBin?: string;
   remoteCommand?: string;
+  exactSessionId?: boolean;
   discoveryTimeoutMs?: number;
   deliveryTimeoutMs?: number;
 }
@@ -148,6 +149,7 @@ export async function sendCrossMachine(
     run,
     herdrBin: herdr,
     remoteCommand,
+    ...(deps.exactSessionId ? { exactSessionId: true } : {}),
     ...(deps.discoveryTimeoutMs === undefined ? {} : { discoveryTimeoutMs: deps.discoveryTimeoutMs }),
   }).catch((error: unknown) => {
     const detail = error instanceof Error ? error.message : String(error);

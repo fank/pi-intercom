@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Added
+- `reply` answers a message from another machine. It goes to the exact session that sent it, never to the relay CLI or to another session with the same name.
+
 ## [0.21.0] - 2026-12-31
 
 ### Highlights

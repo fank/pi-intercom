@@ -64,9 +64,7 @@ export class InlineMessageComponent implements Component {
     const senderName = remoteSender
       ? `${remoteSender} · unverified cross-machine`
       : senderTabLabel(this.from, this.message) || this.from.name || this.from.id.slice(0, 8);
-    const replyLabel = remoteSender
-      ? `To send a new message to ${remoteSender}:`
-      : "To reply:";
+    const replyLabel = "To reply:";
     const lines: string[] = [];
     const borderChar = "─";
     if (width < 3) {
