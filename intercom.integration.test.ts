@@ -2163,7 +2163,7 @@ test("intercom tool rejects an ambiguous name prefix with both candidate ids", {
 
     const result = await intercomTool.execute("send-ambiguous-prefix", { action: "send", to: "worker-", message: "which one?" }, new AbortController().signal, undefined, harness.ctx);
     assert.equal(result.details?.error, true);
-    assert.match(result.content[0]?.text ?? "", /Multiple session names start with "worker-"/);
+    assert.match(result.content[0]?.text ?? "", /Multiple sessions start with "worker-"/);
     assert.match(result.content[0]?.text ?? "", /amb-alpha/);
     assert.match(result.content[0]?.text ?? "", /amb-beta/);
   } finally {
@@ -6416,12 +6416,12 @@ test("list-remote lists saved Herdr machines without SSH, then a machine's sessi
 
     const sessions = await intercomTool.execute("list-remote-sessions", { action: "list-remote", machine: "workstation" }, new AbortController().signal, undefined, harness.ctx);
     const text = sessions.content[0]?.text ?? "";
-    assert.match(text, /\*\*Sessions on workstation:\*\*\n- 01a27c37-9061-77cb-a014-259a636584f6@workstation — reviewer · idle · \/srv\n/);
-    assert.match(text, /to: "<session-id>@workstation"/);
+    assert.match(text, /\*\*Sessions on workstation:\*\*\n- reviewer@workstation · idle · \/srv\n/);
+    assert.match(text, /to: "<address>"/);
     assert.doesNotMatch(text, /pi-intercom-cli/);
     assert.deepEqual(sessions.details, {
       machine: "workstation",
-      sessions: [{ name: "reviewer", sessionId: "01a27c37-9061-77cb-a014-259a636584f6", cwd: "/srv", status: "idle", address: "01a27c37-9061-77cb-a014-259a636584f6@workstation" }],
+      sessions: [{ name: "reviewer", sessionId: "01a27c37-9061-77cb-a014-259a636584f6", cwd: "/srv", status: "idle", address: "reviewer@workstation" }],
     });
     assert.equal(readFileSync(sshLog, "utf8").trim(), "-o BatchMode=yes -o ConnectTimeout=5 workstation.example pi-intercom list --json");
 
@@ -6971,15 +6971,17 @@ console.log(JSON.stringify({ result: { snapshot: {
     assert.equal(await run({ action: "send", to: "bbbbbbbb", message: "x" }), "Message sent to spark-lab (bbbbbbbb)");
     // A session's own name wins over its tab.
     assert.equal(await run({ action: "send", to: "cccccccc", message: "x" }), "Message sent to real-name");
-    // Display only: a tab is not an address.
-    assert.match(await run({ action: "send", to: "customer-tab", message: "x" }), /No connected session matches "customer-tab"/);
+    // The tab and the displayed "tab (id)" are both addresses.
+    for (const to of ["customer-tab", "customer-tab (aaaaaaaa)"]) {
+      assert.equal(await run({ action: "send", to, message: "x" }), "Message sent to customer-tab (aaaaaaaa)");
+    }
 
     await unnamed.listSessions();
     await unnamed.send(self.id, { text: "question", expectsReply: true });
     await waitForCondition(() => harness.sentMessages.length === 1, "incoming ask");
     assert.match(harness.sentMessages[0]!.message.content!, /^\*\*From customer-tab \(aaaaaaaa\)\*\* /);
     assert.match(await run({ action: "pending" }), /- customer-tab \(aaaaaaaa\) · /);
-    assert.equal(await run({ action: "reply", message: "answer" }), "Reply sent to customer-tab (aaaaaaaa)");
+    assert.equal(await run({ action: "reply", to: "customer-tab", message: "answer" }), "Reply sent to customer-tab (aaaaaaaa)");
   } finally {
     await harness.emitLifecycle("session_shutdown");
     for (const client of [unnamed, untitledTab, named]) await client.disconnect().catch(() => undefined);
@@ -7006,5 +7008,56 @@ test("the model sees a local sender's cwd, but not a relay process's", { concurr
   } finally {
     await harness.emitLifecycle("session_shutdown");
     await cleanup();
+  }
+});
+
+test("send and ask reach a session by its unique Herdr tab label and refuse a shared one", { concurrency: false }, async () => {
+  const fixtureDir = mkdtempSync(path.join(tmpdir(), "pi-intercom-herdr-label-"));
+  const fixtureBin = path.join(fixtureDir, "herdr-fixture");
+  writeFileSync(fixtureBin, `#!/usr/bin/env node
+console.log(JSON.stringify({ result: { snapshot: {
+  panes: [
+    { pane_id: "pane-a", tab_id: "tab-a", workspace_id: "ws" },
+    { pane_id: "pane-b", tab_id: "tab-b", workspace_id: "ws" }
+  ],
+  tabs: [{ tab_id: "tab-a", workspace_id: "ws", label: "customer-tab" }, { tab_id: "tab-b", workspace_id: "ws", label: "other-tab" }],
+  workspaces: [{ workspace_id: "ws", label: "shared-space" }]
+} } }));
+`);
+  const setup = await setupClientsWithHerdr(fixtureBin);
+  const workerA = new IntercomClient();
+  const workerB = new IntercomClient();
+  const harness = createExtensionHarness("label-caller", { sessionId: "label-caller-session" });
+
+  try {
+    for (const [client, name, herdrPaneId] of [[workerA, "worker-a", "pane-a"], [workerB, "worker-b", "pane-b"]] as const) {
+      await client.connect({ name, cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now(), herdrPaneId });
+    }
+    const { default: piIntercomExtension } = await import("./index.ts");
+    piIntercomExtension(harness.pi as never);
+    await harness.emitLifecycle("session_start");
+    await waitForSessionByName(setup.planner, "label-caller");
+    const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+    const run = (params: Record<string, string>) => intercomTool.execute("label-call", params, new AbortController().signal, undefined, harness.ctx);
+
+    const received = once(workerA, "message") as Promise<[SessionInfo, Message]>;
+    const sent = await run({ action: "send", to: "Customer-Tab", message: "by label" });
+    assert.equal(sent.content[0]?.text, "Message sent to worker-a");
+    assert.equal((await received)[1].content.text, "by label");
+
+    workerA.once("message", (from: SessionInfo, message: Message) => {
+      void workerA.send(from.id, { text: "label answer", replyTo: message.id });
+    });
+    const asked = await run({ action: "ask", to: "customer-tab", message: "by label?" });
+    assert.match(asked.content[0]?.text ?? "", /label answer/);
+
+    const shared = await run({ action: "send", to: "shared-space", message: "ambiguous" });
+    assert.match(shared.content[0]?.text ?? "", /2 sessions are in a tab or workspace named "shared-space":\n- worker-a \(\S+\) · .*pane pane-a\n- worker-b \(\S+\) · .*pane pane-b\nNo message was sent/);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await workerA.disconnect().catch(() => undefined);
+    await workerB.disconnect().catch(() => undefined);
+    await setup.cleanup();
+    rmSync(fixtureDir, { recursive: true, force: true });
   }
 });

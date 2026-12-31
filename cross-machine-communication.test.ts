@@ -39,5 +39,5 @@ test("recent origin contexts expire and cannot turn into transient mailboxes",()
 
 test("an origin-pinned stale ID never falls back to somebody else's matching alias",async()=>{
   const run=async(command: string,args: string[])=>({code:0,stderr:"",stdout:JSON.stringify(command==="herdr" ? args[0]==="machine" ? [{label:"macbook",target:"trusted",enabled:true}] : {agents:[]} : {ok:true,sessions:[{id:"replacement",name:"stable-source",model:"m"}]})});
-  await assert.rejects(discoverRemoteAgent("stable-source@macbook",{run,herdrBin:"herdr",remoteCommand:"pi-intercom",exactSessionId:true}),/No live Pi agent/);
+  await assert.rejects(discoverRemoteAgent("stable-source@macbook",{run,herdrBin:"herdr",remoteCommand:"pi-intercom",exactSessionId:true}),/No live Pi session/);
 });

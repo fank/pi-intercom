@@ -1,4 +1,5 @@
-import type { CrossMachineOrigin } from "./types.ts";
+import { ownRemoteLabel } from "./session-label.ts";
+import type { CrossMachineOrigin, SessionInfo } from "./types.ts";
 
 export type { CrossMachineOrigin } from "./types.ts";
 
@@ -50,7 +51,7 @@ export function resolveOrigin(
     ? sessions.find((session) => session.id === envSessionId)
     : named.length === 1 ? named[0] : undefined;
   return {
-    name: source?.name?.trim() || fallbackName,
+    name: ownRemoteLabel(sessions.filter((session) => session.id !== excludeSessionId) as SessionInfo[], source?.id) ?? fallbackName,
     sessionId: source?.id || envSessionId || "unknown",
     machine: machineName,
   };

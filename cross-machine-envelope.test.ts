@@ -112,3 +112,11 @@ test("relay parser rejects unsupported versions and trust claims", () => {
   assert.throws(() => parseRelayEnvelope(JSON.stringify(envelope({ version: 2 }))), /Unsupported cross-machine relay envelope version/);
   assert.throws(() => parseRelayEnvelope(JSON.stringify(envelope({ trust: "verified" }))), /Unsupported cross-machine relay envelope trust/);
 });
+
+test("an unnamed origin session is asserted by its tab, with an ID when the tab is shared", () => {
+  const session = (id: string, tab: string) => ({ id, name: `subagent-chat-${id}`, runtimeFallbackAlias: true,
+    hostLocation: { status: "current", kind: "herdr-tui", workspace: { id: "w", label: "hub" }, tab: { id, label: tab }, paneId: id, refreshedAt: 0 } });
+  const env = { PI_SESSION_ID: "aaaaaaaa-1111" } as NodeJS.ProcessEnv;
+  assert.deepEqual(resolveOrigin([session("aaaaaaaa-1111", "main"), session("aaaaaaaa-2222", "test")], "cli", "wsl", null, env), { name: "main", sessionId: "aaaaaaaa-1111", machine: "wsl" });
+  assert.equal(resolveOrigin([session("aaaaaaaa-1111", "main"), session("aaaaaaaa-2222", "main")], "cli", "wsl", null, env).name, "main (aaaaaaaa-1)");
+});

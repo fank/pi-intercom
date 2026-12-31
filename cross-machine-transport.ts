@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { DIRECT_SSH_OPTIONS, discoverRemoteAgent, listKnownMachines, listRemoteSessions, type RemoteAgent, type RemoteSessionList, type SavedMachine } from "./cross-machine-discovery.ts";
+import { DIRECT_SSH_OPTIONS, discoverRemoteAgent, listKnownMachines, listRemoteSessions, type RemoteSession, type RemoteSessionList, type SavedMachine } from "./cross-machine-discovery.ts";
 import type { CrossMachineEnvelope, CrossMachineOrigin } from "./cross-machine-envelope.ts";
 
 export const DELIVERY_TIMEOUT_MS = 15_000;
@@ -24,7 +24,7 @@ export interface CrossMachineDeps {
 
 export interface CrossMachineDelivery {
   machine: SavedMachine;
-  agent: RemoteAgent;
+  agent: RemoteSession;
   stdout: string;
 }
 

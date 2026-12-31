@@ -1,4 +1,5 @@
-const FULL_SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { idFromLabel, remoteLabels } from "./session-label.ts";
+
 const SESSION_ID_IN_PATH = /_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 export const DISCOVERY_TIMEOUT_MS = 5_000;
 
@@ -10,6 +11,8 @@ export interface SavedMachine {
 
 export interface RemoteAgent {
   name: string;
+  /** Host tab of a session without its own name. */
+  tab?: string;
   sessionId?: string;
   cwd?: string;
   /** Herdr agent_status or the intercom roster status, e.g. "idle" or "working". */
@@ -17,12 +20,8 @@ export interface RemoteAgent {
 }
 
 export interface RemoteSession extends RemoteAgent {
-  /**
-   * `<session-id>@<machine>`, which a send resolves to exactly this session. A name can also match
-   * a differently named Herdr agent, or contain spaces a target can't carry. Unset when the
-   * session ID is not a full UUID: a send would treat it as a name.
-   */
-  address?: string;
+  /** `<tab-or-name>@<machine>`, with a short ID when the label alone would not reach exactly this session. */
+  address: string;
 }
 
 export interface RemoteSessionList {
@@ -32,7 +31,7 @@ export interface RemoteSessionList {
 
 export interface DiscoveredRemoteAgent {
   machine: SavedMachine;
-  agent: RemoteAgent;
+  agent: RemoteSession;
 }
 
 export interface DiscoveryDeps {
@@ -98,7 +97,8 @@ export function parseRemoteAgents(raw: string): RemoteAgent[] {
 
 export function parseCrossMachineTarget(target: string): { agentTarget: string; machineLabel: string } {
   const parts = target.split("@");
-  if (parts.length !== 2 || parts.some((part) => !part || /\s/.test(part))) {
+  // "label (id)@machine", as list-remote shows it, is the one form with spaces.
+  if (parts.length !== 2 || parts.some((part, index) => !part || (/\s/.test(part) && !(index === 0 && idFromLabel(part) && !/[\x00-\x1f\x7f]/.test(part))))) {
     throw new Error(`Invalid remote target "${target}"; expected name@machine or full-session-uuid@machine.`);
   }
   return { agentTarget: parts[0], machineLabel: parts[1] };
@@ -144,6 +144,7 @@ async function listSshAgents(host: string, deps: DiscoveryDeps & { remoteCommand
       return [{
         name: typeof row.name === "string" && row.name && row.name !== "(unnamed)" ? row.name : row.id,
         sessionId: row.id,
+        ...(typeof row.tab === "string" && row.tab ? { tab: row.tab } : {}),
         ...(typeof row.cwd === "string" ? { cwd: row.cwd } : {}),
         ...(typeof row.status === "string" && row.status !== "?" ? { status: row.status } : {}),
       }];
@@ -159,15 +160,27 @@ async function listSshAgents(host: string, deps: DiscoveryDeps & { remoteCommand
   );
 }
 
-function findAgent(agents: RemoteAgent[], explicit: ReturnType<typeof parseCrossMachineTarget>, where: string, exactSessionId = false): RemoteAgent | undefined {
-  const bySessionId = exactSessionId || FULL_SESSION_UUID.test(explicit.agentTarget);
-  const matches = agents.filter((agent) => bySessionId
-    ? agent.sessionId === explicit.agentTarget
-    : agent.name.toLowerCase() === explicit.agentTarget.toLowerCase());
-  if (matches.length > 1) {
-    throw new Error(`Multiple live Pi agents on ${where} exactly match "${explicit.agentTarget}"; target is ambiguous. Address it as \`<session-id>@${explicit.machineLabel}\`.`);
+function candidates(sessions: RemoteSession[]): string {
+  if (sessions.length === 0) return "No intercom sessions are connected there.";
+  const rows = sessions.slice(0, 8).map((session) => `"${session.address}" (${session.status ?? "unknown"}, cwd "${session.cwd ?? "unknown"}", full ID "${session.sessionId}")`);
+  return `Candidates: ${rows.join("; ")}${sessions.length > 8 ? "; … run list-remote for more" : ""}.`;
+}
+
+/** Matches the full session ID, then a name, then the tab of an unnamed session, then the ID in a listed "label (id)". */
+function findAgent(agents: RemoteSession[], explicit: ReturnType<typeof parseCrossMachineTarget>, exactSessionId = false): RemoteSession {
+  const target = explicit.agentTarget;
+  const wanted = target.toLowerCase();
+  const labelId = idFromLabel(target);
+  const attempts: Array<(agent: RemoteSession) => boolean> = [(agent) => agent.sessionId === target];
+  if (!exactSessionId) {
+    attempts.push((agent) => agent.name.toLowerCase() === wanted, (agent) => agent.tab?.toLowerCase() === wanted);
+    if (labelId) attempts.push((agent) => agent.sessionId!.startsWith(labelId));
   }
-  return matches[0];
+  const matches = attempts.map((matchesTarget) => agents.filter(matchesTarget)).find((found) => found.length > 0) ?? [];
+  if (matches.length === 1) return matches[0]!;
+  throw new Error(matches.length > 1
+    ? `Multiple Pi sessions on "${explicit.machineLabel}" match "${target}"; target is ambiguous. ${candidates(matches)}`
+    : `No live Pi session on "${explicit.machineLabel}" exactly matches "${target}". ${candidates(agents)}`);
 }
 
 /** Saved Herdr machines, or none when Herdr is not installed. */
@@ -179,20 +192,20 @@ export async function listKnownMachines(deps: DiscoveryDeps): Promise<SavedMachi
 }
 
 /** Picks the machine a `name@<label>` send goes to: an enabled saved Herdr machine, else the label as an SSH host. */
-async function resolveRemoteMachine(label: string, deps: DiscoveryDeps): Promise<{ machine: SavedMachine; saved: boolean }> {
+async function resolveRemoteMachine(label: string, deps: DiscoveryDeps): Promise<SavedMachine> {
   const saved = (await listKnownMachines(deps)).filter((machine) => machine.label.toLowerCase() === label.toLowerCase());
   const selected = saved.filter((machine) => machine.enabled);
   if (selected.length > 1) {
     throw new Error(`Saved Herdr machine label "${label}" is ambiguous; expected exactly one enabled machine.`);
   }
-  if (selected.length === 1) return { machine: selected[0]!, saved: true };
+  if (selected.length === 1) return selected[0]!;
   if (saved.length > 0) {
     throw new Error(`Saved Herdr machine "${label}" is disabled; enable it in Herdr to send there.`);
   }
   if (!SSH_HOST.test(label)) {
     throw new Error(`"${label}" is not a saved Herdr machine or a plain SSH host name (letters, digits, ".", "_", "-").`);
   }
-  return { machine: { label, target: label, enabled: true }, saved: false };
+  return { label, target: label, enabled: true };
 }
 
 /** The intercom sessions a `name@<label>` send can reach, from that machine's roster over SSH. */
@@ -200,38 +213,21 @@ export async function listRemoteSessions(
   label: string,
   deps: DiscoveryDeps & { remoteCommand: string },
 ): Promise<RemoteSessionList> {
-  const { machine } = await resolveRemoteMachine(label, deps);
-  const sessions = (await listSshAgents(machine.target, deps)).map((session): RemoteSession => (
-    session.sessionId && FULL_SESSION_UUID.test(session.sessionId) ? { ...session, address: `${session.sessionId}@${machine.label}` } : session
-  ));
-  return { machine, sessions };
+  const machine = await resolveRemoteMachine(label, deps);
+  const agents = await listSshAgents(machine.target, deps);
+  const labels = remoteLabels(agents.map((agent) => ({ id: agent.sessionId!, name: agent.name, tab: agent.tab })));
+  return { machine, sessions: agents.map((agent) => ({ ...agent, address: `${labels.get(agent.sessionId!)}@${machine.label}` })) };
 }
 
+/**
+ * Only the machine's intercom roster decides, never `herdr agent list`: a Herdr agent's name can belong
+ * to a different session than the one list-remote shows under it.
+ */
 export async function discoverRemoteAgent(
   target: string,
   deps: DiscoveryDeps & { remoteCommand: string },
 ): Promise<DiscoveredRemoteAgent> {
   const explicit = parseCrossMachineTarget(target);
-  const { machine, saved } = await resolveRemoteMachine(explicit.machineLabel, deps);
-  if (saved) {
-    const where = `saved Herdr machine "${machine.label}"`;
-    const herdrAgent = findAgent(await listMachineAgents(machine, deps), explicit, where, deps.exactSessionId);
-    if (herdrAgent) return { machine, agent: herdrAgent };
-    // A Pi session outside a Herdr pane is only in the machine's intercom roster.
-    const sshAgents = await listSshAgents(machine.target, deps).catch((error: Error) => {
-      throw new Error(`No live Pi agent on ${where} exactly matches "${explicit.agentTarget}" in \`herdr agent list\`. ${error.message}`);
-    });
-    const agent = findAgent(sshAgents, explicit, where, deps.exactSessionId);
-    if (!agent) {
-      throw new Error(`No live Pi agent on ${where} exactly matches "${explicit.agentTarget}" in \`herdr agent list\` or \`${deps.remoteCommand} list\`.`);
-    }
-    return { machine, agent };
-  }
-
-  const host = machine.target;
-  const agent = findAgent(await listSshAgents(host, deps), explicit, `"${host}"`, deps.exactSessionId);
-  if (!agent) {
-    throw new Error(`No live Pi agent on "${host}" exactly matches "${explicit.agentTarget}". Run \`${deps.remoteCommand} list\` there to see session names.`);
-  }
-  return { machine, agent };
+  const { machine, sessions } = await listRemoteSessions(explicit.machineLabel, deps);
+  return { machine, agent: findAgent(sessions, explicit, deps.exactSessionId) };
 }

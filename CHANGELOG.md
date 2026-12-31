@@ -6,6 +6,11 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ### Added
 - `reply` answers a message from another machine. It goes to the exact session that sent it, never to the relay CLI or to another session with the same name.
+- A unique Herdr or Rex tab or workspace label works as a target, after ID, name and ID prefix. A shared one is refused with each session's status, cwd and pane. The displayed `main (01a231a8)` works too.
+- Across machines, an unnamed session goes by its tab: `list-remote` shows `test@macbook`, `send` accepts it, and incoming headers show `main@wsl`. A label that is shared or has spaces gets a short ID, as in `test (01a2c713-034d)@macbook`.
+
+### Changed
+- A send to another machine finds its target only in that machine's intercom roster. It no longer checks `herdr agent list` first, where the same name can belong to a different session.
 
 ## [0.21.0] - 2026-12-31
 

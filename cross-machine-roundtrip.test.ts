@@ -81,7 +81,7 @@ child.on('exit',code=>process.exit(code ?? 1));
     const [a,b]=sessions;
     const roster=await a!.call({action:"list-remote",machine:"macbook"});
     assert.notEqual(roster.details?.error,true,JSON.stringify(roster));
-    assert.match(roster.content[0].text,/subagent-chat-arm-worker/);
+    assert.match(roster.content[0].text,/subagent-chat-arm-worker@macbook/);
     assert.doesNotMatch(roster.content[0].text,/pi-intercom-cli/);
     const sent=await a!.call({action:"send",to:"subagent-chat-arm-worker@macbook",message:"Please collect ARM details asynchronously."});
     assert.equal(sent.details?.delivered,true,JSON.stringify(sent));
@@ -98,7 +98,7 @@ child.on('exit',code=>process.exit(code ?? 1));
     assert.match(a!.incoming[0].content,/unverified cross-machine/);
     const missing=await a!.call({action:"send",to:"llaminar@macbook",message:"must fail"});
     assert.equal(missing.details?.error,true);
-    assert.match(missing.content[0].text,/No live Pi agent/);
+    assert.match(missing.content[0].text,/Candidates:.*subagent-chat-arm-worker@macbook/);
     assert.equal(b!.incoming.length,1);
   } finally {
     for(const [i,session] of sessions.entries()) {

@@ -1,5 +1,6 @@
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { getAskTimeoutMs } from "./config.ts";
+import { idFromLabel, senderTab } from "./session-label.ts";
 import type { Message, SessionInfo } from "./types.ts";
 
 const FIND_ASK_HINT = "Run `pending` to see waiting asks, or use `send` for a new message.";
@@ -40,7 +41,16 @@ function resolvePendingSender(pending: IntercomContext[], to: string): IntercomC
     throw new Error(`Multiple pending asks match sender name "${to}" — specify a full session ID or \`replyTo\``);
   }
 
-  const idPrefixMatches = pending.filter((context) => context.from.id.startsWith(to));
+  const tabMatches = pending.filter((context) => !context.message.crossMachine && senderTab(context.from, context.message)?.toLowerCase() === lowerTo);
+  if (tabMatches.length === 1) {
+    return tabMatches[0]!;
+  }
+  if (tabMatches.length > 1) {
+    throw new Error(`Multiple pending asks came from tab "${to}" — specify a full session ID or \`replyTo\``);
+  }
+
+  const idPrefix = idFromLabel(to) ?? to;
+  const idPrefixMatches = pending.filter((context) => context.from.id.startsWith(idPrefix));
   if (idPrefixMatches.length === 1) {
     return idPrefixMatches[0]!;
   }

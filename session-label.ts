@@ -39,17 +39,53 @@ export function sessionIdPrefixes(sessions: Array<{ id: string }>): Map<string, 
   return prefixes;
 }
 
-/** "tab (id)" for an unnamed session. Display only: tab labels repeat, so the ID, which is an address, always follows. */
+/** "tab (id)" for an unnamed session. Tab labels repeat, so the ID always follows. */
 export function sessionTabLabel(session: SessionInfo, idPrefix = session.id.slice(0, 8)): string | undefined {
   const tab = sessionTab(session);
   return tab ? `${tab} (${idPrefix})` : undefined;
 }
 
-/** The same label for a received message, from the tab its sender reported. A session's own name always wins. */
+/** The tab an unnamed sender reported with its message. A session's own name always wins. */
+export function senderTab(from: SessionInfo, message: Message): string | undefined {
+  return from.runtimeFallbackAlias ? cleanLabel(message.senderTab) : undefined;
+}
+
 export function senderTabLabel(from: SessionInfo, message: Message): string | undefined {
-  const tab = from.runtimeFallbackAlias ? cleanLabel(message.senderTab) : undefined;
+  const tab = senderTab(from, message);
   if (!tab) return undefined;
   const reported = message.senderIdPrefix;
   const idPrefix = typeof reported === "string" && reported.length >= 8 && from.id.startsWith(reported) ? reported : from.id.slice(0, 8);
   return `${tab} (${idPrefix})`;
+}
+
+/** The ID in a displayed "label (id)", so a copied label works as a target. */
+export function idFromLabel(target: string): string | undefined {
+  return /^.+ \(([^()\s@]{8,})\)$/.exec(target.trim())?.[1];
+}
+
+/**
+ * What each session is called in `name@machine`, by session ID: its tab, or its name if it has no tab,
+ * when that alone identifies it, else "label (id)" when it is shared or has spaces. A label with "@"
+ * cannot be part of a target, so that session goes by its full ID.
+ */
+export function remoteLabels(sessions: Array<{ id: string; name?: string; tab?: string }>): Map<string, string> {
+  const uses = new Map<string, number>();
+  for (const label of sessions.flatMap((session) => [session.name, session.tab])) {
+    if (label) uses.set(label.toLowerCase(), (uses.get(label.toLowerCase()) ?? 0) + 1);
+  }
+  const prefixes = sessionIdPrefixes(sessions);
+  return new Map(sessions.map(({ id, name, tab }): [string, string] => {
+    const label = tab ?? name;
+    if (!label || label.includes("@")) return [id, id];
+    if (!/\s/.test(label) && uses.get(label.toLowerCase()) === 1) return [id, label];
+    const withId = `${label} (${prefixes.get(id)!})`;
+    return [id, idFromLabel(withId) ? withId : id];
+  }));
+}
+
+/** What this session is called on other machines. */
+export function ownRemoteLabel(sessions: SessionInfo[], sessionId: string | null | undefined): string | undefined {
+  // CLI bridges are not sessions, and are missing from the roster other machines read.
+  const peers = sessions.filter((session) => session.model !== "pi-intercom-cli");
+  return sessionId ? remoteLabels(peers.map((session) => ({ id: session.id, name: session.name, tab: sessionTab(session) }))).get(sessionId) : undefined;
 }

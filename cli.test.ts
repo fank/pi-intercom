@@ -267,8 +267,8 @@ test("runCli list-remote lists machines and sessions without connecting to the l
     requested.push(label);
     return label
       ? { machine, sessions: [
-        { name: "fix login bug", sessionId: "01a27c37-9061-77cb-a014-259a636584f6", status: "idle", cwd: "/srv", address: "01a27c37-9061-77cb-a014-259a636584f6@pcai" },
-        { name: "planner", sessionId: "planner-stable", status: "idle", cwd: "/srv" },
+        { name: "fix login bug", sessionId: "01a27c37-9061-77cb-a014-259a636584f6", status: "idle", cwd: "/srv", address: "fix login bug (01a27c37)@pcai" },
+        { name: "planner", sessionId: "planner-stable", status: "idle", cwd: "/srv", address: "planner@pcai" },
       ] }
       : { machines: [machine, { label: "old", target: "old.example", enabled: false }] };
   };
@@ -277,7 +277,7 @@ test("runCli list-remote lists machines and sessions without connecting to the l
   assert.equal(machinesOut.text(), "pcai\tenabled\tssh://agent@pcai:2222\nold\tdisabled\told.example\n");
   const sessionsOut = new MemorySink();
   assert.equal(await runCli(["list-remote", "--machine", "pcai"], { client, out: sessionsOut, err: new MemorySink(), listRemote }), 0);
-  assert.equal(sessionsOut.text(), "01a27c37-9061-77cb-a014-259a636584f6@pcai\tfix login bug\tidle\t/srv\n-\tplanner\tidle\t/srv\n");
+  assert.equal(sessionsOut.text(), "fix login bug (01a27c37)@pcai\tfix login bug\tidle\t/srv\nplanner@pcai\tplanner\tidle\t/srv\n");
   const jsonOut = new MemorySink();
   assert.equal(await runCli(["list-remote", "--machine", "pcai", "--json"], { client, out: jsonOut, err: new MemorySink(), listRemote }), 0);
   assert.deepEqual(JSON.parse(jsonOut.text()), { ok: true, ...(await listRemote("pcai")) });

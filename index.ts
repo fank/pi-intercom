@@ -38,10 +38,10 @@ import { openProjectPane, resolveTargetInCwd, waitForProjectSession, type Projec
 import { currentHost, hostNames } from "./hosts/index.ts";
 import { registrationHostFields } from "./broker/host-fields.ts";
 import { locationText } from "./ui/host-display.ts";
-import { senderTabLabel, sessionIdPrefixes, sessionTabLabel } from "./session-label.ts";
+import { idFromLabel, ownRemoteLabel, senderTabLabel, sessionIdPrefixes, sessionTabLabel } from "./session-label.ts";
 import { crossMachineReplyTarget, relaySenderName } from "./cross-machine-envelope.ts";
 import { listRemote, runCommand, sendCrossMachine, type RemoteListing } from "./cross-machine-transport.ts";
-import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
+import { listRemoteSessions, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
 import { isIdleWakePending, releaseIdleWake, reserveIdleWake } from "./idle-wake.ts";
 import { attachmentFreshnessTag, pinFileAttachments } from "./attachment-freshness.ts";
@@ -261,10 +261,9 @@ function remoteListingText(listing: RemoteListing, exposure: ToolExposure): stri
   if (listing.sessions.length === 0) return `No intercom sessions are connected on ${label}.`;
   const rows = listing.sessions.map((session) => {
     const details = [session.status, session.cwd].filter(Boolean).join(" · ");
-    const address = session.address ?? `no address (session ID "${session.sessionId}" is not a UUID)`;
-    return `- ${address} — ${session.name}${details ? ` · ${details}` : ""}`;
+    return `- ${session.address}${details ? ` · ${details}` : ""}`;
   });
-  return `**Sessions on ${label}:**\n${rows.join("\n")}\n\nSend to a listed address: ${intercomCallHint(exposure, `intercom({ action: "send", to: "<session-id>@${label}", message: "..." })`)}. The address always reaches that session; a name can also match a different Herdr agent.`;
+  return `**Sessions on ${label}:**\n${rows.join("\n")}\n\nSend to a listed address: ${intercomCallHint(exposure, `intercom({ action: "send", to: "<address>", message: "..." })`)}.`;
 }
 
 function closedAskText(target: string, address = target, exposure: ToolExposure = "direct"): string {
@@ -581,6 +580,20 @@ function duplicateSessionNames(sessions: SessionInfo[]): Set<string> {
       .filter((name): name is string => Boolean(name))
       .filter((name, index, names) => names.indexOf(name) !== index)
   );
+}
+/** The names a person sees for where a session runs. */
+function sessionHostLabels(session: SessionInfo): string[] {
+  const location = session.hostLocation ?? session.herdrLocation;
+  if (location?.status !== "current") {
+    return [];
+  }
+  return [location.workspace.label, location.tab.label].filter((label) => label.trim().length > 0);
+}
+function sessionResolutionLabels(session: SessionInfo): string[] {
+  return [session.name, ...sessionHostLabels(session)].filter((label): label is string => Boolean(label?.trim()));
+}
+function sessionDisplayName(session: SessionInfo): string {
+  return session.name || sessionHostLabels(session)[0] || "Unnamed session";
 }
 function parseSubagentIntercomPayload(payload: unknown): { to: string; message: string; requestId?: string } | null {
   if (typeof payload !== "object" || payload === null) {
@@ -1813,12 +1826,31 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       return sessionDeliveryTarget(byName[0]!, sessions);
     }
 
-    const byIdPrefix = sessions.filter(s => s.id.startsWith(nameOrId));
+    const idPrefix = idFromLabel(nameOrId) ?? nameOrId;
+    const byIdPrefix = sessions.filter(s => s.id.startsWith(idPrefix));
     if (byIdPrefix.length === 1) {
       return sessionDeliveryTarget(byIdPrefix[0]!, sessions);
     }
     if (byIdPrefix.length > 1) {
       throw new Error(`Multiple sessions match ID prefix "${nameOrId}". Use a longer session ID prefix.`);
+    }
+
+    // Fall back to a unique host (Herdr/Rex) tab/workspace label (already surfaced by "list"), so an
+    // agent can address a session the way a human sees it. Ambiguous labels fail closed.
+    const lowerLabel = nameOrId.toLowerCase();
+    const byHerdrLabel = sessions.filter((session) => sessionHostLabels(session).some((label) => label.toLowerCase() === lowerLabel));
+    if (byHerdrLabel.length === 1) {
+      return sessionDeliveryTarget(byHerdrLabel[0]!, sessions);
+    }
+    if (byHerdrLabel.length > 1) {
+      const prefixes = sessionIdPrefixes(sessions);
+      const rows = byHerdrLabel.map((session) => {
+        const idPrefix = prefixes.get(session.id)!;
+        const pane = session.hostLocation?.status === "current" ? `pane ${session.hostLocation.paneId}` : undefined;
+        const label = sessionTabLabel(session, idPrefix) ?? `${session.name || "Unnamed session"} (${idPrefix})`;
+        return `- ${[label, session.status, session.cwd, pane].filter(Boolean).join(" · ")}`;
+      });
+      throw new Error(`${rows.length} sessions are in a tab or workspace named "${nameOrId}":\n${rows.join("\n")}\nNo message was sent. Address one of these.`);
     }
     return null;
   }
@@ -1837,17 +1869,18 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     }
     const sessions = await activeClient.listSessions();
     const lowerName = rawTo.toLowerCase();
-    const byNamePrefix = sessions.filter(s => s.name?.toLowerCase().startsWith(lowerName) ?? false);
+    const byNamePrefix = sessions.filter(s => sessionResolutionLabels(s).some(label => label.toLowerCase().startsWith(lowerName)));
     if (byNamePrefix.length > 1) {
       const prefixes = sessionIdPrefixes(sessions);
-      const candidates = byNamePrefix.map((session) => `"${session.name}" (${prefixes.get(session.id)!})`).join(", ");
-      throw new Error(`Multiple session names start with "${rawTo}": ${candidates}. Use the full name or the id shown in parentheses by "list".`);
+      const candidates = byNamePrefix.map((session) => `"${sessionDisplayName(session)}" (${prefixes.get(session.id)!})`).join(", ");
+      throw new Error(`Multiple sessions start with "${rawTo}": ${candidates}. Use the full name or the id shown in parentheses by "list".`);
     }
     const match = byNamePrefix[0];
     if (!match || match.id === activeClient.sessionId) {
       return { result, display, resolution: "", noMatchText: describeNoSessionMatch(sessions, rawTo) };
     }
-    return { result: await attempt(match.id), display: match.name!, resolution: ` ("${rawTo}" resolved to "${match.name}")` };
+    const displayName = sessionDisplayName(match);
+    return { result: await attempt(match.id), display: displayName, resolution: ` ("${rawTo}" resolved to "${displayName}")` };
   }
   /** Blocking variant: each attempt registers its reply waiter before sending and releases it when refused, so a retry can register its own. */
   async function askWithNamePrefixFallback(activeClient: IntercomClient, target: PrefixTarget, payload: Omit<Parameters<IntercomClient["send"]>[1], "messageId" | "expectsReply">, wait: {
@@ -1891,24 +1924,23 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     let best: SessionInfo | null = null;
     let bestDistance = Number.POSITIVE_INFINITY;
     for (const session of sessions) {
-      if (!session.name) {
-        continue;
-      }
-      const candidate = session.name.toLowerCase();
-      const limit = Math.max(2, Math.floor(Math.max(candidate.length, needle.length) / 4));
-      const distance = editDistance(candidate, needle);
-      if (distance <= limit && distance < bestDistance) {
-        best = session;
-        bestDistance = distance;
+      for (const label of sessionResolutionLabels(session)) {
+        const candidate = label.toLowerCase();
+        const limit = Math.max(2, Math.floor(Math.max(candidate.length, needle.length) / 4));
+        const distance = editDistance(candidate, needle);
+        if (distance <= limit && distance < bestDistance) {
+          best = session;
+          bestDistance = distance;
+        }
       }
     }
     return best;
   }
   function describeNoSessionMatch(sessions: SessionInfo[], to: string): string {
     const nearest = nearestSessionName(sessions, to);
-    if (nearest?.name) {
+    if (nearest) {
       const prefixes = sessionIdPrefixes(sessions);
-      return `No connected session matches "${to}". Nearest name: "${nearest.name}" (${prefixes.get(nearest.id)!}). Run intercom list and address the session by its full name or the id shown in parentheses.`;
+      return `No connected session matches "${to}". Nearest name: "${sessionDisplayName(nearest)}" (${prefixes.get(nearest.id)!}). Run intercom list and address the session by its full name or the id shown in parentheses.`;
     }
     return `No connected session matches "${to}". Run intercom list for connected sessions.`;
   }
@@ -2030,16 +2062,17 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
           return { content: [{ type: "text", text: "Handover was cancelled before delivery." }], details: { error: true } };
         }
         const identity = buildPresenceIdentity(pi, connectedClient.sessionId ?? ctx.sessionManager.getSessionId());
+        const roster = await connectedClient.listSessions({ timeoutMs: 2000 }).catch(() => []);
         try {
           const remote = await sendCrossMachine(to!, message, {
-            name: identity.name,
+            name: ownRemoteLabel(roster, connectedClient.sessionId) ?? identity.name,
             sessionId: connectedClient.sessionId ?? ctx.sessionManager.getSessionId(),
             machine: config.crossMachine.machineName,
           }, {
             remoteCommand: config.crossMachine.remoteCommand,
             exactSessionId: request.exactRemoteSessionId,
           });
-          const remoteTarget = relaySenderName({ name: remote.agent.name, machine: remote.machine.label });
+          const remoteTarget = remote.agent.address;
           pi.appendEntry("intercom_sent", {
             to: remoteTarget,
             message: { text: message },
@@ -2783,7 +2816,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     description: `Send a message to another pi session on this machine, or on another machine over SSH.
 Use this to communicate findings, request help, or coordinate work with other sessions.
 
-Target a session by name, full session ID, or the short id shown in parentheses
+Target a session by name, full session ID, its unique Herdr or Rex tab, or the short id shown in parentheses
 by "list" (a leading prefix of the ID is enough). Prefer the short id when two
 sessions share a name. Re-list before reusing a session ID; skip if it resolves to self.
 
@@ -2794,7 +2827,7 @@ Usage:
   intercom({ action: "send", to: "name-or-id", message: "..." })  → Send message
   intercom({ action: "list-remote" })             → List saved Herdr machines
   intercom({ action: "list-remote", machine: "box" }) → List the sessions on another machine
-  intercom({ action: "send", to: "session-id@box", message: "..." }) → Send to a session on another machine over SSH, at an address from list-remote
+  intercom({ action: "send", to: "name@box", message: "..." }) → Send to a session on another machine over SSH, at an address from list-remote
   intercom({ action: "send", to: "name-or-id", message: "...", noWake: true }) → Information only: an idle receiver reads it on its next turn instead of starting one
   intercom({ action: "send", cwd: "/path", openProjectPaneIfMissing: true, message: "..." }) → Open a visible ${hostNames()} project pane when needed, then send
   intercom({ action: "ask", to: "name-or-id", message: "..." })   → Ask and wait for reply
@@ -2812,7 +2845,7 @@ Usage:
         description: "Action: 'list', 'list-cwd', 'list-remote', 'send', 'ask', 'handover', 'reply', 'pending', 'status', or 'cancel'. 'handover' summarizes this session with the current model and sends it to the target, which acts on it; 'message' is the optional next task.",
       }),
       to: Type.Optional(Type.String({
-        description: "Target session: name, full session ID, or the short id shown in parentheses by 'list' (a leading ID prefix resolves; when no session has this exact name or ID, a leading name prefix shared by exactly one connected session also resolves, otherwise use the full name). For send/ask/handover with cwd, omit to target the sole live session in that cwd or the newly opened project-pane session. For 'reply', disambiguates the pending ask.",
+        description: "Target session: name, full session ID, unique tab or workspace label, or the short id shown in parentheses by 'list' (a leading ID prefix resolves; when no session has this exact name or ID, a leading name prefix shared by exactly one connected session also resolves, otherwise use the full name). For send/ask/handover with cwd, omit to target the sole live session in that cwd or the newly opened project-pane session. For 'reply', disambiguates the pending ask.",
       })),
       message: Type.Optional(Type.String({
         description: "Message to send (for 'send', 'ask', or 'reply' action). For 'handover', the optional next task for the receiver.",
@@ -3498,10 +3531,10 @@ Usage:
     }
     if (!getLiveContext(ctx, generation)) return;
 
-    const discoveryDeps = { run: runCommand, herdrBin: process.env.HERDR_BIN_PATH ?? "herdr" };
+    const discoveryDeps = { remoteCommand: config.crossMachine.remoteCommand, run: runCommand, herdrBin: process.env.HERDR_BIN_PATH ?? "herdr" };
     const lister: RemoteSessionLister = {
       listMachines: () => listSavedMachines(discoveryDeps),
-      listAgents: (machine) => listMachineAgents(machine, discoveryDeps),
+      listAgents: async (machine) => (await listRemoteSessions(machine.label, discoveryDeps)).sessions,
     };
     const picked = await ctx.ui.custom<HandoverPickerResult | undefined>(
       (tui, theme, keybindings, done) => new HandoverPicker(tui, theme, keybindings, { currentSession, sessions, lister, preselectSessionId }, done),

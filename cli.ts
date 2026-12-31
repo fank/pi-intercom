@@ -32,6 +32,7 @@ import {
 } from "./cross-machine-envelope.ts";
 import { listRemote, sendCrossMachine, type CrossMachineDelivery, type RemoteListing } from "./cross-machine-transport.ts";
 import { parseCrossMachineTarget } from "./cross-machine-discovery.ts";
+import { sessionTab } from "./session-label.ts";
 import type { CrossMachineProvenance, Message, SessionInfo, SessionRegistration } from "./types.ts";
 
 export const CLI_USAGE = `usage: pi-intercom <list|list-remote|send|ask> [--to <name|session-id>] [--text <message>]
@@ -167,13 +168,15 @@ export function buildCliRegistration(name: string, now = Date.now(), runtimeFall
   };
 }
 
-function sessionRow(session: SessionInfo): { name: string; id: string; model: string; status: string; cwd: string } {
+function sessionRow(session: SessionInfo): { name: string; id: string; model: string; status: string; cwd: string; tab?: string } {
+  const tab = sessionTab(session);
   return {
     name: session.name ?? "(unnamed)",
     id: session.id,
     model: session.model,
     status: session.status ?? "?",
     cwd: session.cwd,
+    ...(tab ? { tab } : {}),
   };
 }
 
@@ -216,7 +219,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
         for (const machine of listing.machines) out.write(`${machine.label}\t${machine.enabled ? "enabled" : "disabled"}\t${machine.target}\n`);
       } else {
         for (const session of listing.sessions) {
-          out.write(`${session.address ?? "-"}\t${session.name}\t${session.status ?? "?"}\t${session.cwd ?? "?"}\n`);
+          out.write(`${session.address}\t${session.name}\t${session.status ?? "?"}\t${session.cwd ?? "?"}\n`);
         }
       }
       return 0;
@@ -271,7 +274,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
           const sessions = await deps.client.listSessions();
           const remote = await deps.crossMachineSend(opts.to as string, opts.text as string, resolveOrigin(sessions, opts.name, deps.machineName ?? "localhost", deps.client.sessionId));
           if (opts.json) out.write(`${JSON.stringify({ ok: true, delivered: true, crossMachine: true, machine: remote.machine.label, target: remote.agent.name })}\n`);
-          else out.write(`delivered to ${relaySenderName({ name: remote.agent.name, machine: remote.machine.label })} over SSH\n`);
+          else out.write(`delivered to ${remote.agent.address} over SSH\n`);
           return 0;
         } catch (error) {
           return reportFailure(`explicit cross-machine delivery failed: ${error instanceof Error ? error.message : String(error)}`);
